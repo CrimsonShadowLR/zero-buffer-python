@@ -9,12 +9,15 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import time
 from typing import Any
 
 import msgpack
 import websockets
 import websockets.exceptions
+from websockets.http11 import Response
+from websockets.datastructures import Headers
 
 from engine import GameEngine, GameError
 from game_types import ErrorCode, MessageType, GameRound, MAX_BALANCE
@@ -277,12 +280,30 @@ def make_handler(
     return handler
 
 
+async def _process_request(
+    connection: Any, request: Any
+) -> Response | None:
+    """Return HTTP 200 for health check requests that are not WebSocket upgrades."""
+    upgrade = request.headers.get("Upgrade", "").lower()
+    if upgrade != "websocket":
+        return Response(
+            200,
+            "OK",
+            Headers([("Content-Length", "2"), ("Content-Type", "text/plain")]),
+            b"OK",
+        )
+    return None
+
+
 async def start_server() -> None:
+    port = int(os.environ.get("PORT", PORT))
     engine = GameEngine()
     state_manager = GameStateManager()
     handler = make_handler(engine, state_manager)
 
-    logger.info("Starting WebSocket server on %s:%d", HOST, PORT)
-    async with websockets.serve(handler, HOST, PORT):
-        logger.info("Server listening on ws://%s:%d", HOST, PORT)
+    logger.info("Starting WebSocket server on %s:%d", HOST, port)
+    async with websockets.serve(
+        handler, HOST, port, process_request=_process_request
+    ):
+        logger.info("Server listening on ws://%s:%d", HOST, port)
         await asyncio.get_running_loop().create_future()  # run forever
